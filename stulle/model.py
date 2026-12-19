@@ -190,7 +190,27 @@ def build_tables(rows: list[dict]):
         for k, sp in enumerate(spreads):
             sp_rows.append(dict(id=r["id"], order=k, spread=sp))
     stullen = (
-        pl.DataFrame(s_rows)
+        pl.DataFrame(
+            s_rows,
+            schema={
+                "id": pl.Int64,
+                "created_at": pl.String,
+                "timezone": pl.String,
+                "bread": pl.String,
+                "parent_id": pl.Int64,
+                "reply_to": pl.Int64,
+                "n_toppings": pl.Int64,
+                "n_topping_types": pl.Int64,
+                "spread_types": pl.List(pl.String),
+                "topping_types": pl.List(pl.String),
+                "n_spread_passes": pl.Int64,
+                "brush_segments": pl.Int64,
+                "rigid_height_cm": pl.Float64,
+                "packed_height_cm": pl.Float64,
+                "height_cm": pl.Float64,
+                "coverage": pl.Float64,
+            },
+        )
         .with_columns(pl.col("created_at").str.to_datetime(time_zone="UTC"))
         .sort("id")
     )

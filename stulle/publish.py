@@ -172,13 +172,16 @@ def publish(force: bool = False) -> dict:
     for k, part in sorted(by_part.items()):
         name = part_name(k)
         lines = "".join(json.dumps(r, separators=(",", ":"), ensure_ascii=False) + "\n" for r in part)
-        rec_changed = _write_bytes(OUT / "records" / f"{name}.jsonl.gz", gzip.compress(lines.encode(), compresslevel=9, mtime=0))
-        if rec_changed or force or not (OUT / "stullen" / f"{name}.parquet").exists():
+        record_path = OUT / "records" / f"{name}.jsonl.gz"
+        record_bytes = gzip.compress(lines.encode(), compresslevel=9, mtime=0)
+        rec_changed = not record_path.exists() or record_path.read_bytes() != record_bytes
+        table_paths = [OUT / sub / f"{name}.parquet" for sub in ("stullen", "toppings", "spreads")]
+        if rec_changed or force or any(not path.exists() for path in table_paths):
             s, t, sp = _tables(part)
-            for sub, df in (("stullen", s), ("toppings", t), ("spreads", sp)):
-                if _write_parquet(OUT / sub / f"{name}.parquet", df):
-                    changed.append(f"{sub}/{name}")
-        if rec_changed:
+            for path, df in zip(table_paths, (s, t, sp), strict=True):
+                if _write_parquet(path, df):
+                    changed.append(f"{path.parent.name}/{name}")
+        if rec_changed and _write_bytes(record_path, record_bytes):
             changed.append(f"records/{name}")
 
     # embeddings, partitioned the same way

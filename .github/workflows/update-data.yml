@@ -1,8 +1,7 @@
 name: Update data
 
-# Once a day: fetch new sandwiches from stulle.app, recheck recent ones for deletion or
-# moderation, embed new photos with CLIP, redo the map, and commit dataset/ if it changed.
-# Only the newest partitions change, so each commit adds a few MB at most.
+# Start daily and publish one bounded batch at a time. A backlog triggers another run
+# after each batch is committed, so a runner timeout cannot erase all catch-up progress.
 
 on:
   schedule:
@@ -16,6 +15,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: update-data
@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 345
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
 
       - uses: astral-sh/setup-uv@v6
         with:
@@ -45,18 +47,25 @@ jobs:
         run: uv run pipeline.py restore
 
       - name: Fetch, recheck, embed, map
-        run: uv run pipeline.py run
+        id: batch
+        run: |
+          before=$(uv run pipeline.py status)
+          target=$(jq -er '.newest_on_site' <<< "$before")
+          pending_before=$(jq -er '.pending_records' <<< "$before")
+          uv run pipeline.py run --until "$target" --scrape-limit 6000
+          after=$(uv run pipeline.py status --until "$target")
+          pending_after=$(jq -er '.pending_records' <<< "$after")
+          echo "$after"
+          echo "remaining=$pending_after" >> "$GITHUB_OUTPUT"
+          echo "processed=$((pending_before - pending_after))" >> "$GITHUB_OUTPUT"
 
       - name: Publish dataset/
         run: uv run pipeline.py publish
 
-      # molab shows the notebook's committed outputs (__marimo__/session/) as a static
-      # preview. It's ~3.5 MB, so refresh it weekly (Mondays) or on request, not daily.
+      # Refresh the committed molab preview only on explicit request.
       - name: Refresh notebook preview
-        run: |
-          if [ "${{ inputs.refresh_preview }}" = "true" ] || [ "$(date -u +%u)" = "1" ]; then
-            uvx marimo export session --sandbox stullen.py --force-overwrite
-          fi
+        if: inputs.refresh_preview == true
+        run: uvx marimo export session --sandbox stullen.py --force-overwrite
 
       - name: Commit and push
         run: |
@@ -74,6 +83,19 @@ jobs:
             sleep 10
           done
           exit 1
+
+      - name: Continue backlog
+        if: steps.batch.outputs.remaining != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROCESSED: ${{ steps.batch.outputs.processed }}
+          REMAINING: ${{ steps.batch.outputs.remaining }}
+        run: |
+          if [ "$PROCESSED" -le 0 ]; then
+            echo "::error::No progress on $REMAINING pending records."
+            exit 1
+          fi
+          gh workflow run update-data.yml --ref "$GITHUB_REF_NAME"
 
       - name: Upload pipeline log on failure
         if: failure()

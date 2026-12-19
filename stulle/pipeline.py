@@ -162,8 +162,9 @@ async def _get(client: httpx.AsyncClient, url: str, lim: Limiter, method: str = 
 
 # --- stage 1: records ---------------------------------------------------------------------
 async def latest_id(client: httpx.AsyncClient) -> int:
-    html = (await client.get("https://stulle.app/alle")).text
-    return max(int(x) for x in re.findall(r'href="/(\d+)"', html))
+    response = await client.get("https://stulle.app/alle")
+    response.raise_for_status()
+    return max(int(x) for x in re.findall(r'href="/(\d+)"', response.text))
 
 
 def balanced_order(todo: list[int], done: set[int], latest: int, seed: int = 42) -> list[int]:
@@ -193,19 +194,27 @@ def balanced_order(todo: list[int], done: set[int], latest: int, seed: int = 42)
     return order
 
 
-async def scrape(rate: float = 2.5, max_rate: float = 3.5, concurrency: int = 3, until: int | None = None) -> int:
-    """Fetch every not-yet-seen sandwich up to the newest ID. Returns how many were fetched."""
+async def scrape(
+    rate: float = 2.5,
+    max_rate: float = 3.5,
+    concurrency: int = 3,
+    until: int | None = None,
+    limit: int | None = None,
+) -> int:
+    """Check unseen IDs. A bounded run checks the oldest pending IDs first."""
     DATA.mkdir(exist_ok=True)
     repair_jsonl()
     done = record_ids() | read_ids(MISSING) | read_ids(BLANK)  # published state keeps no records for banned ones
     async with httpx.AsyncClient(headers=HEADERS, timeout=30) as client:
-        latest = until or await latest_id(client)
+        latest = until if until is not None else await latest_id(client)
         todo = [i for i in range(1, latest + 1) if i not in done]
-        log(f"[scrape] newest #{latest:,}; {len(done):,} known; {len(todo):,} to fetch")
+        pending = len(todo)
+        todo = todo[:limit] if limit is not None else balanced_order(todo, done, latest)
+        log(f"[scrape] target #{latest:,}; checking {len(todo):,} of {pending:,} pending IDs")
         if not todo:
             return 0
         q: asyncio.Queue[int] = asyncio.Queue()
-        for i in balanced_order(todo, done, latest):
+        for i in todo:
             q.put_nowait(i)
         lim = Limiter(rate, max_rate, "api")
         n = 0
@@ -220,12 +229,14 @@ async def scrape(rate: float = 2.5, max_rate: float = 3.5, concurrency: int = 3,
                         out.write(json.dumps(slim(r.json()), separators=(",", ":")) + "\n")
                     elif r is not None and r.status_code == 404:
                         miss.write(f"{i}\n")
+                    elif r is not None:
+                        r.raise_for_status()
                     n += 1
                     if n % 500 == 0:
                         log(f"[scrape] {n:,}/{len(todo):,} rate={lim.rate:.2f}/s")
 
             await asyncio.gather(*(worker() for _ in range(concurrency)))
-    log(f"[scrape] done: {n:,} fetched")
+    log(f"[scrape] done: {n:,} attempted")
     return n
 
 
@@ -471,23 +482,28 @@ def coverage_by_block(ids_seen: set[int], latest: int) -> list[float]:
     return [counts.get(b, 0) / min(BUCKET, latest - b * BUCKET) for b in range(nb)]
 
 
-async def status() -> dict:
+async def status(until: int | None = None) -> dict:
     import numpy as np
 
-    recs, miss = record_ids(), read_ids(MISSING)
-    async with httpx.AsyncClient(headers=HEADERS, timeout=30) as client:
-        latest = await latest_id(client)
-    cov = coverage_by_block(recs | miss, latest)
-    n_emb = len(np.load(EMB_IDS)) if EMB_IDS.exists() else 0
+    recs, miss, blank = record_ids(), read_ids(MISSING), read_ids(BLANK)
+    latest = until
+    if latest is None:
+        async with httpx.AsyncClient(headers=HEADERS, timeout=30) as client:
+            latest = await latest_id(client)
+    checked = {i for i in recs | miss | blank if 0 < i <= latest}
+    cov = coverage_by_block(checked, latest)
+    embedded = set(np.load(EMB_IDS).tolist()) if EMB_IDS.exists() else set()
     return {
         "newest_on_site": latest,
         "records": len(recs),
         "deleted_404": len(miss),
-        "coverage_overall": (len(recs) + len(miss)) / latest,
+        "pending_records": latest - len(checked),
+        "coverage_overall": len(checked) / latest,
         "coverage_min_block": min(cov),
         "coverage_max_block": max(cov),
         "thumbs": len(list(THUMBS.glob("*.jpg"))) if THUMBS.exists() else 0,
-        "blank_photos": len(read_ids(BLANK)),
-        "embeddings": n_emb,
+        "blank_photos": len(blank),
+        "embeddings": len(embedded),
+        "pending_embeddings": len(recs - miss - blank - embedded),
         "map_points": len(np.load(MAP_IDS)) if MAP_IDS.exists() else 0,
     }

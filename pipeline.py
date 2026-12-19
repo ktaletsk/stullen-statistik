@@ -69,9 +69,11 @@ def release_lock() -> None:
 
 
 async def run_once(steps, a) -> None:
+    if "recheck" in steps and a.scrape_limit is not None:
+        await p.recheck(last=a.recheck_last or None)
     if "scrape" in steps:
-        await p.scrape(rate=a.rate, max_rate=a.max_rate)
-    if "recheck" in steps:
+        await p.scrape(rate=a.rate, max_rate=a.max_rate, until=a.until, limit=a.scrape_limit)
+    if "recheck" in steps and a.scrape_limit is None:
         await p.recheck(last=a.recheck_last or None)
     if "thumbs" in steps:
         await p.thumbs()
@@ -121,11 +123,17 @@ def main() -> None:
     ap.add_argument("--rate", type=float, default=2.5, help="initial API requests/second")
     ap.add_argument("--max-rate", type=float, default=3.5)
     ap.add_argument("--recheck-last", type=int, default=2000, help="recheck: how many of the newest sandwiches to look at again (0 = all)")
+    ap.add_argument("--scrape-limit", type=int, help="maximum number of pending IDs to check in a run")
+    ap.add_argument("--until", type=int, help="target ID for run or status instead of looking it up")
     a = ap.parse_args()
+    if a.scrape_limit is not None and (a.command != "run" or a.scrape_limit < 1):
+        ap.error("--scrape-limit requires a positive number and the run command")
+    if a.until is not None and (a.command not in {"run", "status"} or a.until < 1):
+        ap.error("--until requires a positive ID and the run or status command")
     os.chdir(Path(__file__).resolve().parent)
 
     if a.command == "status":
-        print(json.dumps(asyncio.run(p.status()), indent=2))
+        print(json.dumps(asyncio.run(p.status(until=a.until)), indent=2))
         return
     if a.command in ("publish", "restore"):
         from stulle import publish

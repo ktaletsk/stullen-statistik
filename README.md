@@ -80,8 +80,9 @@ uv run pipeline.py publish     # write dataset/ (unchanged files are left alone)
 uv run pipeline.py status      # counts and coverage, no downloads
 ```
 
-That is exactly what [the daily workflow](.github/workflows/update-data.yml) does, followed
-by a commit of `dataset/`. Locally you can also keep it running with
+The [daily workflow](.github/workflows/update-data.yml) checks up to 6,000 pending IDs per
+run and commits `dataset/` before starting the next batch when there is a backlog. Locally
+you can also keep it running with
 `uv run pipeline.py watch` (new sandwiches every 15 minutes).
 
 Things to know:
@@ -108,4 +109,4 @@ uvx marimo edit --sandbox https://github.com/ktaletsk/stullen-statistik/blob/mai
 Free-text photo search needs the CLIP text model (PyTorch), so it's available locally and on
 molab but not in WebAssembly; the preset searches are precomputed and work everywhere.
 molab's static preview shows the outputs committed in `__marimo__/session/`, which the
-workflow refreshes weekly.
+workflow can refresh on request.
