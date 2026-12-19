@@ -1,11 +1,11 @@
 {
- "updated_at": "2026-11-28T15:02:17Z",
+ "updated_at": "2026-12-19T09:29:31Z",
  "source": "https://stulle.app/api/photos/{id}",
  "photos": "https://img.stulle.app/{id}/thumb.jpg",
- "max_id_checked": 88932,
- "sandwiches": 86372,
- "deleted": 2466,
- "blank_photos": 94,
+ "max_id_checked": 94932,
+ "sandwiches": 92233,
+ "deleted": 2602,
+ "blank_photos": 97,
  "part_size": 2000,
  "parts": [
   "part-00000",
@@ -52,7 +52,10 @@
   "part-00041",
   "part-00042",
   "part-00043",
-  "part-00044"
+  "part-00044",
+  "part-00045",
+  "part-00046",
+  "part-00047"
  ],
  "clip_model": "clip-ViT-L-14"
 }
