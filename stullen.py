@@ -223,6 +223,10 @@ async def _(reload):
     stullen, toppings, spreads = (
         pl.concat([pl.read_parquet(io.BytesIO(_b)) for _b in _files[_i * _n : (_i + 1) * _n]]) for _i in range(len(_tables))
     )
+    ingredient_unit_counts = {
+        "Bread": dict(stullen.group_by("bread").len().iter_rows()),
+        "Topping": dict(toppings.group_by("type").len().iter_rows()),
+    }
     # The dataset already leaves out deleted sandwiches (404) and banned ones (photo blacked
     # out by moderation, or a broken render); they still count as "checked" for coverage.
     _missing_ids, _blank_ids = ({int(_l) for _l in _b.decode().split()} for _b in _files[-2:])
@@ -255,7 +259,7 @@ async def _(reload):
         if _lagging
         else ""
     )
-    return catalog, meta, n_blank, n_missing, sample_rate, sampling_note, spreads, stullen, toppings
+    return catalog, ingredient_unit_counts, meta, n_blank, n_missing, sample_rate, sampling_note, spreads, stullen, toppings
 
 
 @app.cell
@@ -309,6 +313,93 @@ def _(df, meta, n_blank, n_missing, sample_rate, sampling_note):
         ],
         gap=0.5,
     )
+    return
+
+
+@app.cell(hide_code=True)
+async def _(ingredient_unit_counts, lab, meta):
+    from datetime import datetime as _datetime
+    from gzip import GzipFile as _GzipFile
+
+    _spread_counts = meta.get("painted_spread_counts")
+    if _spread_counts is None:
+        # Older snapshots have the brush history in the raw records only.
+        _spread_counts = Counter()
+        _parts = meta["parts"]
+        for _start in range(0, len(_parts), 8):
+            for _bytes in await read_files([f"records/{_part}.jsonl.gz" for _part in _parts[_start : _start + 8]]):
+                with _GzipFile(fileobj=io.BytesIO(_bytes)) as _file:
+                    for _line in _file:
+                        _spread, _painted = "butter", set()
+                        for _op in json.loads(_line).get("ops", []):
+                            if "spread" in _op:
+                                _spread = _op["spread"]
+                            elif _op.get("stroke", 0) > 0:
+                                _painted.add(_spread)
+                        _spread_counts.update(_painted)
+
+    # Approximate edible grams per slice or piece. Most toppings use the game's
+    # dimensions; whole fried eggs and irregular pieces use food portion estimates.
+    _grams = {
+        "roggenmisch": 32, "graubrot": 26, "vollkorn": 32, "toast": 24,
+        "kaese": 16.7, "salami": 4, "schinken": 8.5, "gurke": 8, "tomate": 16.6,
+        "ei": 7.2, "radieschen": 1.5, "gewuerzgurke": 14.1, "leberkaese": 50.9,
+        "harzer": 17.5, "blutwurst": 5.8, "spiegelei": 46, "rotebete": 9.5,
+        "senfgurke": 5.9, "lachs": 7.6, "bismarckhering": 47.1, "schnittlauch": 0.5,
+        "banane": 3.2, "erdbeere": 2.5, "kiwi": 6.9, "fischstaebchen": 27,
+        "pommes": 3.1, "chips": 2, "marshmallow": 7, "schokolinse": 0.7, "gummibaer": 1,
+    }
+    _counts = {**ingredient_unit_counts, "Spread": _spread_counts}
+    _rows, _unweighed = [], []
+    for _group, _ingredients in _counts.items():
+        for _key, _units in _ingredients.items():
+            _portion_g = 5 if _group == "Spread" else _grams.get(_key)
+            if _portion_g is None:
+                _unweighed.append(lab(_key))
+                continue
+            _rows.append({
+                "ingredient": lab(_key), "group": _group, "units": _units,
+                "portion_g": _portion_g, "tonnes": _units * _portion_g / 1_000_000,
+            })
+
+    _mass = pl.DataFrame(_rows).sort("tonnes", descending=True)
+    _mass_labels = {
+        _name: f"{_t:.1f} t" if _t >= 1 else f"{_t * 1000:,.0f} kg" if _t >= 0.01 else f"{_t * 1000:.1f} kg"
+        for _name, _t in _mass.select("ingredient", "tonnes").iter_rows()
+    }
+    _total = _mass["tonnes"].sum()
+    _date = _datetime.fromisoformat(meta["updated_at"]).strftime("%d %b %Y")
+    _bars = alt.Chart(_mass).mark_bar(cornerRadiusEnd=4, height=13).encode(
+        y=alt.Y("ingredient:N", sort=list(_mass_labels), title=None, axis=alt.Axis(labelLimit=230)),
+        x=alt.X("tonnes:Q", title="Estimated mass (metric tonnes)"),
+        color=alt.Color(
+            "group:N", title=None, legend=alt.Legend(orient="top"),
+            scale=alt.Scale(domain=["Bread", "Topping", "Spread"], range=[YELLOW, BLUE, AQUA]),
+        ),
+        tooltip=[
+            alt.Tooltip("ingredient:N", title="Ingredient"),
+            alt.Tooltip("group:N", title="Type"),
+            alt.Tooltip("units:Q", title="Slices, pieces or painted portions", format=","),
+            alt.Tooltip("portion_g:Q", title="Estimated grams per unit", format=".1f"),
+            alt.Tooltip("tonnes:Q", title="Estimated tonnes", format=".3f"),
+        ],
+    )
+    _chart = with_values(_bars, _mass, "ingredient:N", _mass_labels).properties(
+        width=420, height=alt.Step(20),
+        title=alt.Title(
+            f"What {meta['sandwiches']:,} sandwiches would weigh",
+            subtitle=f"About {_total:.0f} metric tonnes of ingredients · {_date} snapshot",
+        ),
+    )
+    _note = (
+        "One slice of bread per entry, estimated weights for each topping piece, and 5 g per "
+        "spread brushed onto a sandwich. Totals cover all published entries in this snapshot. "
+        "[Game dimensions](https://github.com/ktaletsk/stullen-statistik/blob/main/stulle/model.py#L11-L40) "
+        "· [USDA portion weights](https://www.ars.usda.gov/ARSUserFiles/oc/np/NutritiveValueofFoods/NutritiveValueofFoods.pdf)"
+    )
+    if _unweighed:
+        _note += f"\n\nNo weight estimate is available for {', '.join(sorted(_unweighed))}."
+    mo.vstack([_chart, mo.md(_note)], gap=0.5)
     return
 
 

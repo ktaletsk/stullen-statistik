@@ -30,6 +30,7 @@ import gzip
 import io
 import json
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -156,6 +157,21 @@ def _text_model():
     return p._clip()
 
 
+def _painted_spread_counts(rows: list[dict]) -> dict[str, int]:
+    """Count sandwiches with a recorded brush stroke for each spread."""
+    counts: Counter[str] = Counter()
+    for row in rows:
+        spread = "butter"
+        painted = set()
+        for op in row.get("ops", []):
+            if "spread" in op:
+                spread = op["spread"]
+            elif op.get("stroke", 0) > 0:
+                painted.add(spread)
+        counts.update(painted)
+    return dict(sorted(counts.items()))
+
+
 def publish(force: bool = False) -> dict:
     """Write dataset/ from the pipeline state in data/. Returns a summary of what changed."""
     t0 = time.time()
@@ -218,6 +234,7 @@ def publish(force: bool = False) -> dict:
         "sandwiches": len(rows),
         "deleted": len(missing),
         "blank_photos": len(blank - missing),
+        "painted_spread_counts": _painted_spread_counts(rows),
         "part_size": PART,
         "parts": [part_name(k) for k in sorted(by_part)],
         "clip_model": p.CLIP_MODEL,
