@@ -1,17 +1,17 @@
 {
- "updated_at": "2026-12-23T11:55:44Z",
+ "updated_at": "2026-12-24T11:49:56Z",
  "source": "https://stulle.app/api/photos/{id}",
  "photos": "https://img.stulle.app/{id}/thumb.jpg",
- "max_id_checked": 145434,
- "sandwiches": 139903,
- "deleted": 5363,
- "blank_photos": 168,
+ "max_id_checked": 146088,
+ "sandwiches": 140533,
+ "deleted": 5386,
+ "blank_photos": 169,
  "painted_spread_counts": {
-  "butter": 90765,
-  "jam": 35075,
-  "leberwurst": 19850,
-  "nutella": 40228,
-  "quark": 33546
+  "butter": 91159,
+  "jam": 35270,
+  "leberwurst": 19938,
+  "nutella": 40433,
+  "quark": 33717
  },
  "part_size": 2000,
  "parts": [
@@ -87,7 +87,8 @@
   "part-00069",
   "part-00070",
   "part-00071",
-  "part-00072"
+  "part-00072",
+  "part-00073"
  ],
  "clip_model": "clip-ViT-L-14"
 }
