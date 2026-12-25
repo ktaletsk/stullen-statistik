@@ -1,17 +1,17 @@
 {
- "updated_at": "2026-12-24T11:49:56Z",
+ "updated_at": "2026-12-25T11:57:21Z",
  "source": "https://stulle.app/api/photos/{id}",
  "photos": "https://img.stulle.app/{id}/thumb.jpg",
- "max_id_checked": 146088,
- "sandwiches": 140533,
- "deleted": 5386,
- "blank_photos": 169,
+ "max_id_checked": 146777,
+ "sandwiches": 141170,
+ "deleted": 5433,
+ "blank_photos": 174,
  "painted_spread_counts": {
-  "butter": 91159,
-  "jam": 35270,
-  "leberwurst": 19938,
-  "nutella": 40433,
-  "quark": 33717
+  "butter": 91551,
+  "jam": 35452,
+  "leberwurst": 20031,
+  "nutella": 40644,
+  "quark": 33884
  },
  "part_size": 2000,
  "parts": [
